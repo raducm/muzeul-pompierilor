@@ -29,9 +29,12 @@ $('#tourTitle').textContent = tour.title;
 document.title = `${tour.title} · Tur virtual 360° · Muzeul Pompierilor`;
 
 const scene = (k = cur) => tour.scenes[k];
+// panorama vine în trepte: întâi 2048 px (rapid), apoi calitatea completă (4096 pe telefon, 6144 pe calculator)
+const small = matchMedia('(max-width: 1000px), (pointer: coarse)').matches;
+const img = (k, lvl) => { const u = scene(k).image; return lvl === 'full' && !small ? u : u.replace(/([^/]+)$/, `${lvl === 'full' ? '4k' : '2k'}/$1`); };
 const viewer = new Viewer({
   container: '#viewer',
-  panorama: scene().image,
+  panorama: img(cur, 'pre'),
   defaultYaw: rad(scene().view.yaw), defaultPitch: rad(scene().view.pitch),
   defaultZoomLvl: 15, minFov: 30, maxFov: 100,
   touchmoveTwoFingers: false, mousewheelCtrlKey: false,
@@ -127,12 +130,12 @@ async function go(k, link) {
     cur = k;
     history.replaceState(null, '', `?t=${slug}&s=${k}`);
     markers.clearMarkers(); strip();
-    await viewer.setPanorama(scene().image, {
+    await viewer.setPanorama(img(k, 'pre'), {
       position: { yaw: rad(pos.yaw), pitch: rad(pos.pitch) },
       zoom: link ? 30 : viewer.getZoomLevel(), transition: link ? 650 : 900, caption: scene().name,
     });
-    if (link) viewer.animate({ zoom: 15, speed: 1100 });
-    build(); prefetch();
+    if (link) await viewer.animate({ zoom: 15, speed: 1100 });
+    build(); prefetch(); sharpen(k);
   } finally { busy = false; }
 }
 const jump = k => go(k, null);
@@ -144,12 +147,22 @@ function step(d) {
   go(k, link || null);
 }
 
+// după ce imaginea mică e afișată, aduce varianta clară și o înlocuiește pe loc, fără să miște privirea
+async function sharpen(k) {
+  const url = img(k, 'full');
+  try { await new Promise((ok, no) => { const im = new Image(); im.onload = ok; im.onerror = no; im.src = url; }); } catch { return; }
+  if (k !== cur || busy) return;
+  const p = viewer.getPosition();
+  await viewer.setPanorama(url, { position: p, zoom: viewer.getZoomLevel(), transition: false, showLoader: false });
+  if (k === cur) build();
+}
+
 // încarcă din timp panoramele vecine, ca pasul următor să fie instant
 const cache = new Set();
 function prefetch() {
   const r = route.indexOf(cur);
   const next = [route[r + 1], ...scene().hotspots.filter(h => h.type === 'nav').map(h => h.target)];
-  [...new Set(next)].filter(k => k != null && !cache.has(k)).slice(0, 4).forEach(k => { cache.add(k); new Image().src = scene(k).image; });
+  [...new Set(next)].filter(k => k != null && !cache.has(k)).slice(0, 4).forEach(k => { cache.add(k); new Image().src = img(k, 'pre'); });
 }
 
 markers.addEventListener('select-marker', ({ marker }) => {
@@ -171,7 +184,7 @@ $('#share').addEventListener('click', async () => {
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 1800); }
 
 viewer.addEventListener('ready', () => {
-  build(); prefetch();
+  build(); prefetch(); sharpen(cur);
   $('#hint').classList.add('show'); setTimeout(() => $('#hint').classList.remove('show'), 4200);
 }, { once: true });
 viewer.addEventListener('click', () => $('#hint').classList.remove('show'));
